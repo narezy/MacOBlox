@@ -118,6 +118,25 @@ void *CVMetalTextureGetTexture(const void *texture) { (void)texture; return NULL
 
 void VTRegisterSupplementalVideoDecoderIfAvailable(uint32_t codec) { (void)codec; }
 
+/* ImageIO: Darling does not export this key (macOS 10.12). The value of
+ * kCGImageDestinationOptimizeColorForSharing is a CFBoolean; callers choose
+ * whether to enable it. Provide the CFString key itself when it is absent. */
+typedef const void *CFStringRef;
+typedef unsigned int CFStringEncoding;
+#define kCFStringEncodingUTF8 0x08000100
+
+extern CFStringRef CFStringCreateWithCString(const void *allocator,
+                                              const char *cStr,
+                                              CFStringEncoding encoding);
+
+CFStringRef kCGImageDestinationOptimizeColorForSharing;
+
+__attribute__((constructor))
+static void macoblox_init_imageio_keys(void) {
+    kCGImageDestinationOptimizeColorForSharing = CFStringCreateWithCString(
+        NULL, "kCGImageDestinationOptimizeColorForSharing", kCFStringEncodingUTF8);
+}
+
 /* FSEvents: Darling's streams deliver nothing, so there is nothing to flush. */
 void FSEventStreamFlushSync(void *stream) { (void)stream; }
 

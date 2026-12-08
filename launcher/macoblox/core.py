@@ -540,6 +540,9 @@ app="$project/RobloxPlayer.app/Contents/MacOS"
 cd "$app" || exit 1
 # Nothing may run between these exports and exec: every program started
 # after them would get the shim injected too.
+# An inherited host input method (for example XMODIFIERS=@im=fcitx) can take
+# keys before Darling sees them. Roblox needs its own key events, not host XIM.
+export XMODIFIERS=
 export DYLD_FORCE_FLAT_NAMESPACE=1
 export DYLD_INSERT_LIBRARIES="$shim_dir/libMacOBloxShims.dylib"
 export DYLD_LIBRARY_PATH="$shim_dir:$app"
