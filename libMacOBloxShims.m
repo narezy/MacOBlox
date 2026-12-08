@@ -3545,10 +3545,30 @@ static id hooked_x11_subwindow_init(id self, SEL cmd, id parent, MacOBloxRect fr
     return result;
 }
 
+/* Darling's NSUserDefaults can insert a nil key/value while scanning process
+ * arguments. Roblox does not use NSArgumentDomain; without this, merely
+ * initializing NSView raises "Cannot set nil objects nor nil keys". */
+static void macoblox_noop(id self, SEL cmd) { (void)self; (void)cmd; }
+static void macoblox_noop_bool(id self, SEL cmd, MacOBloxBool value) {
+    (void)self; (void)cmd; (void)value;
+}
+static void macoblox_noop_integer(id self, SEL cmd, long value) {
+    (void)self; (void)cmd; (void)value;
+}
+
 // Classes from Darling's X11 backend load after this library initializes, so
 // hooks on them are installed again once NSApplication finishes launching.
 static void macoblox_install_late_hooks(void) {
     static volatile int cursor_hooked;
+    static volatile int user_defaults_hooked;
+    Class user_defaults_class = objc_getClass("NSUserDefaults");
+    if (user_defaults_class &&
+        __sync_bool_compare_and_swap(&user_defaults_hooked, 0, 1)) {
+        Method parse_arguments = class_getInstanceMethod(
+            user_defaults_class, sel_registerName("parseArguments"));
+        if (parse_arguments)
+            method_setImplementation(parse_arguments, (IMP)macoblox_noop);
+    }
     static volatile int window_events_hooked;
     static volatile int event_queue_hooked;
     Class display_class = objc_getClass("NSDisplay");
@@ -3762,6 +3782,14 @@ static void macoblox_install_late_hooks(void) {
     Class window_class = objc_getClass("NSWindow");
     if (window_class &&
         __sync_bool_compare_and_swap(&window_events_hooked, 0, 1)) {
+        SEL titlebar_appears_transparent = sel_registerName("setTitlebarAppearsTransparent:");
+        if (!class_getInstanceMethod(window_class, titlebar_appears_transparent))
+            class_addMethod(window_class, titlebar_appears_transparent,
+                            (IMP)macoblox_noop_bool, "v@:c");
+        SEL title_visibility = sel_registerName("setTitleVisibility:");
+        if (!class_getInstanceMethod(window_class, title_visibility))
+            class_addMethod(window_class, title_visibility,
+                            (IMP)macoblox_noop_integer, "v@:q");
         Method method = class_getInstanceMethod(
             window_class, sel_registerName("sendEvent:"));
         if (method) {
