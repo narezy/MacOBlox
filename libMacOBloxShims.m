@@ -2983,13 +2983,65 @@ static void macoblox_track_key_event(id event, unsigned long type) {
     }
     macoblox_key_down[key] = (flags & bit) != 0;
 }
+
+static void (*orig_app_send_event)(id, SEL, id) = 0;
+
+/* Darling chooses leftMouseDragged whenever Button1Mask is set, even when
+ * Button3Mask is also set, so rightMouseDragged is not emitted. Keep the
+ * original left drag and add a right drag for combinations with both buttons. */
+#define MACOBLOX_X_BUTTON1_MASK 0x0100u
+#define MACOBLOX_X_BUTTON3_MASK 0x0400u
+extern unsigned long XDefaultRootWindow(void* display);
+extern int XQueryPointer(void* display, unsigned long root,
+                         unsigned long* root_return, unsigned long* child_return,
+                         int* root_x, int* root_y, int* win_x, int* win_y,
+                         unsigned int* mask_return);
+static unsigned int macoblox_pressed_x_buttons(void) {
+    id display_object = ((id (*)(id, SEL))objc_msgSend)(
+        (id)objc_getClass("NSDisplay"), sel_registerName("currentDisplay"));
+    void* display = display_object
+        ? ((void* (*)(id, SEL))objc_msgSend)(display_object, sel_registerName("display"))
+        : 0;
+    if (!display) return 0;
+    unsigned long root = XDefaultRootWindow(display);
+    unsigned long root_return = 0, child_return = 0;
+    int root_x = 0, root_y = 0, win_x = 0, win_y = 0;
+    unsigned int mask = 0;
+    if (!XQueryPointer(display, root, &root_return, &child_return,
+                       &root_x, &root_y, &win_x, &win_y, &mask)) return 0;
+    return mask;
+}
+
+static void macoblox_send_additional_right_drag(id self, SEL cmd, id event) {
+    MacOBloxPoint location = ((MacOBloxPoint (*)(id, SEL))objc_msgSend)(
+        event, sel_registerName("locationInWindow"));
+    unsigned long modifier_flags = ((unsigned long (*)(id, SEL))objc_msgSend)(
+        event, sel_registerName("modifierFlags"));
+    id window = ((id (*)(id, SEL))objc_msgSend)(event, sel_registerName("window"));
+    long click_count = ((long (*)(id, SEL))objc_msgSend)(event, sel_registerName("clickCount"));
+    double dx = ((double (*)(id, SEL))objc_msgSend)(event, sel_registerName("deltaX"));
+    double dy = ((double (*)(id, SEL))objc_msgSend)(event, sel_registerName("deltaY"));
+
+    id allocated = ((id (*)(id, SEL))objc_msgSend)(
+        (id)objc_getClass("NSEvent_mouse"), sel_registerName("alloc"));
+    id right_event = ((id (*)(id, SEL, unsigned long, MacOBloxPoint, unsigned long,
+                              id, long, double, double))objc_msgSend)(
+        allocated,
+        sel_registerName("initWithType:location:modifierFlags:window:clickCount:deltaX:deltaY:"),
+        7 /* NSRightMouseDragged */, location, modifier_flags, window,
+        click_count, dx, dy);
+    if (!right_event) return;
+    right_event = ((id (*)(id, SEL))objc_msgSend)(right_event, sel_registerName("autorelease"));
+    ((void (*)(id, SEL, long))objc_msgSend)(right_event, sel_registerName("_setButtonNumber:"), 1);
+    orig_app_send_event(self, cmd, right_event);
+}
+
 unsigned char CGEventSourceKeyState(int state_id, unsigned short key) {
     (void)state_id;
     return key < 128 ? macoblox_key_down[key] : 0;
 }
 
 static int macoblox_trace_keys_enabled(void);
-static void (*orig_app_send_event)(id, SEL, id) = 0;
 static void hooked_app_send_event(id self, SEL cmd, id event) {
     if (event) {
         unsigned long type = ((unsigned long (*)(id, SEL))objc_msgSend)(
@@ -3019,6 +3071,13 @@ static void hooked_app_send_event(id self, SEL cmd, id event) {
             return;
     }
     orig_app_send_event(self, cmd, event);
+    if (event) {
+        unsigned long type = ((unsigned long (*)(id, SEL))objc_msgSend)(
+            event, sel_registerName("type"));
+        unsigned int xmask = type == 6 ? macoblox_pressed_x_buttons() : 0;
+        if (xmask & MACOBLOX_X_BUTTON1_MASK && xmask & MACOBLOX_X_BUTTON3_MASK)
+            macoblox_send_additional_right_drag(self, cmd, event);
+    }
 }
 
 // Darling drops pointer motion unless the window accepts mouse-moved events.
